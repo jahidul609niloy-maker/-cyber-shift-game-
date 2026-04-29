@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cyber-Shift: Neon Velocity</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    overflow: hidden;
+    font-family: 'Courier New', monospace;
+  }
+  canvas {
+    display: block;
+    background: #020818;
+  }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<script>
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+
+  // Responsive canvas
+  function resize() {
+    canvas.width = Math.min(window.innerWidth, 800);
+    canvas.height = Math.min(window.innerHeight, 500);
+  }
+  resize();
+  window.addEventListener('resize', () => { resize(); });
+
+  // --- Game State ---
+  let state = 'idle'; // idle | playing | dead
+  let score = 0;
+  let hiScore = 0;
+  let frameCount = 0;
+  let speed = 4;
+  let obstacles = [];
+  let particles = [];
+  let bgStars = [];
+
+  // --- Player ---
+  const PLAYER_SIZE = 28;
+  let player = {};
+
+  function initPlayer() {
+    player = {
+      x: 80,
+      y: canvas.height - 60 - PLAYER_SIZE,
+      vy: 0,
+      gravity: 1,       // 1 = falling down, -1 = falling up
+      onBottom: true,
+      size: PLAYER_SIZE,
+      trail: []
+    };
+  }
+
+  // --- Stars Background ---
+  function initStars() {
+    bgStars = [];
+    for (let i = 0; i < 80; i++) {
+      bgStars.push({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        r: Math.random() * 1.5 + 0.3,
+        speed: Math.random() * 0.8 + 0.2,
+        alpha: Math.random() * 0.7 + 0.3
+      });
+    }
+  }
+
+  // --- Obstacle Pool ---
+  function spawnObstacle() {
+    const minH = 20, maxH = canvas.height * 0.38;
+    const h = Math.random() * (maxH - minH) + minH;
+    const fromTop = Math.random() < 0.5;
+    obstacles.push({
+      x: canvas.width + 10,
+      y: fromTop ? 0 : canvas.height - h,
+      w: Math.random() * 22 + 16,
+      h: h,
+      fromTop
+    });
+  }
+
+  // --- Particles ---
+  function spawnParticles(x, y, color, count = 12) {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const spd = Math.random() * 3 + 1;
+      particles.push({
+        x, y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        life: 1,
+        decay: Math.random() * 0.03 + 0.02,
+        size: Math.random() * 4 + 1,
+        color
+      });
+    }
+  }
+
+  // --- Collision AABB ---
+  function collides(p, o) {
+    const pad = 4;
+    return p.x + pad < o.x + o.w &&
+           p.x + p.size - pad > o.x &&
+           p.y + pad < o.y + o.h &&
+           p.y + p.size - pad > o.y;
+  }
+
+  // --- Gravity Flip ---
+  function flipGravity() {
+    if (state !== 'playing') return;
+    player.gravity *= -1;
+    player.vy = -7 * player.gravity;
+    spawnParticles(player.x + player.size / 2, player.y + player.size / 2, '#00f7ff', 8);
+  }
+
+  // --- Input ---
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (state === 'idle' || state === 'dead') startGame();
+      else flipGravity();
+    }
+  });
+  canvas.addEventListener('pointerdown', () => {
+    if (state === 'idle' || state === 'dead') startGame();
+    else flipGravity();
+  });
+
+  function startGame() {
+    state = 'playing';
+    score = 0;
+    frameCount = 0;
+    speed = 4;
+    obstacles = [];
+    particles = [];
+    initPlayer();
+    initStars();
+  }
+
+  // --- Draw Helpers ---
+  function glowRect(x, y, w, h, color, blur = 18) {
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = blur;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+  }
+
+  function glowLine(x1, y1, x2, y2, color, blur = 10, lw = 1.5) {
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = blur;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function neonText(text, x, y, color, size = 20, blur = 16) {
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = blur;
+    ctx.fillStyle = color;
+    ctx.font = `bold ${size}px 'Courier New', monospace`;
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  }
+
+  // --- Main Update ---
+  function update() {
+    if (state !== 'playing') return;
+    frameCount++;
+    score++;
+    speed = 4 + Math.floor(score / 300) * 0.5;
+
+    // Player physics
+    const GRAV = 0.55;
+    const floorY = canvas.height - 55 - player.size;
+    const ceilY = 27;
+
+    player.vy += GRAV * player.gravity;
+    player.y += player.vy;
+
+    if (player.gravity === 1 && player.y >= floorY) {
+      player.y = floorY; player.vy = 0; player.onBottom = true;
+    } else if (player.gravity === -1 && player.y <= ceilY) {
+      player.y = ceilY; player.vy = 0; player.onBottom = false;
+    } else {
+      player.onBottom = false;
+    }
+
+    // Trail
+    player.trail.push({ x: player.x + player.size / 2, y: player.y + player.size / 2 });
+    if (player.trail.length > 14) player.trail.shift();
+
+    // Obstacles
+    if (frameCount % Math.max(55 - Math.floor(score / 400), 28) === 0) spawnObstacle();
+    obstacles.forEach(o => o.x -= speed);
+    obstacles = obstacles.filter(o => o.x + o.w > -10);
+
+    // Collision
+    for (let o of obstacles) {
+      if (collides(player, o)) {
+        spawnParticles(player.x + player.size / 2, player.y + player.size / 2, '#ff2d55', 22);
+        if (score > hiScore) hiScore = score;
+        state = 'dead';
+        return;
+      }
+    }
+
+    // Particles
+    particles.forEach(p => {
+      p.x += p.vx; p.y += p.vy;
+      p.life -= p.decay;
+    });
+    particles = particles.filter(p => p.life > 0);
+
+    // Stars
+    bgStars.forEach(s => {
+      s.x -= s.speed * (speed / 4);
+      if (s.x < 0) { s.x = canvas.width; s.y = Math.random() * canvas.height; }
+    });
+  }
+
+  // --- Main Draw ---
+  function draw() {
+    const W = canvas.width, H = canvas.height;
+
+    // Background
+    ctx.fillStyle = '#020818';
+    ctx.fillRect(0, 0, W, H);
+
+    // Stars
+    bgStars.forEach(s => {
+      ctx.save();
+      ctx.globalAlpha = s.alpha;
+      ctx.fillStyle = '#a0d8ff';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // Grid lines
+    ctx.save();
+    ctx.globalAlpha = 0.07;
+    ctx.strokeStyle = '#00aaff';
+    ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y < H; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+    ctx.restore();
+
+    // Floor & Ceiling lines
+    glowLine(0, H - 55, W, H - 55, '#00f7ff', 12, 2);
+    glowLine(0, 27, W, 27, '#ff00aa', 12, 2);
+
+    // Obstacles
+    obstacles.forEach(o => {
+      glowRect(o.x, o.y, o.w, o.h, '#ff2d55', 22);
+      // Inner bright core
+      ctx.save();
+      ctx.fillStyle = '#ffaaaa';
+      ctx.fillRect(o.x + 3, o.y + 3, o.w - 6, o.h - 6);
+      ctx.restore();
+    });
+
+    // Player trail
+    player.trail.forEach((pt, i) => {
+      const alpha = (i / player.trail.length) * 0.5;
+      const size = player.size * (i / player.trail.length) * 0.7;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.shadowColor = '#00f7ff';
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = '#00f7ff';
+      ctx.fillRect(pt.x - size / 2, pt.y - size / 2, size, size);
+      ctx.restore();
+    });
+
+    // Player
+    if (state === 'playing' || state === 'dead') {
+      glowRect(player.x, player.y, player.size, player.size, '#0af', 28);
+      // Inner bright
+      ctx.save();
+      ctx.fillStyle = '#cff';
+      ctx.fillRect(player.x + 5, player.y + 5, player.size - 10, player.size - 10);
+      ctx.restore();
+    }
+
+    // Particles
+    particles.forEach(p => {
+      ctx.save();
+      ctx.globalAlpha = p.life;
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      ctx.restore();
+    });
+
+    // Player Name
+    neonText('JAHIDUL ISLAM NILOY', 10, 22, '#ffe600', 16, 18);
+
+    // HUD
+    neonText(`SCORE: ${score}`, W - 160, 22, '#00f7ff', 16, 12);
+    neonText(`BEST: ${hiScore}`, W - 155, 44, '#ff00aa', 14, 10);
+
+    // Overlays
+    if (state === 'idle') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(2,8,24,0.75)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+      neonText('CYBER-SHIFT', W / 2 - 115, H / 2 - 50, '#00f7ff', 36, 30);
+      neonText('NEON VELOCITY', W / 2 - 120, H / 2 - 10, '#ff00aa', 26, 20);
+      neonText('[ SPACE / TAP ] to Start', W / 2 - 130, H / 2 + 40, '#ffffff', 16, 8);
+      neonText('Flip gravity to dodge obstacles!', W / 2 - 155, H / 2 + 72, '#aaaaff', 14, 6);
+    }
+
+    if (state === 'dead') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(2,8,24,0.82)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+      neonText('GAME OVER', W / 2 - 95, H / 2 - 40, '#ff2d55', 36, 28);
+      neonText(`SCORE: ${score}`, W / 2 - 60, H / 2 + 5, '#00f7ff', 22, 16);
+      neonText(`BEST:  ${hiScore}`, W / 2 - 60, H / 2 + 34, '#ff00aa', 18, 12);
+      neonText('[ SPACE / TAP ] to Restart', W / 2 - 140, H / 2 + 72, '#ffffff', 16, 8);
+    }
+  }
+
+  // --- Game Loop ---
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  initStars();
+  initPlayer();
+  loop();
+</script>
+</body>
+</html>
